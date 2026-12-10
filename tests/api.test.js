@@ -247,4 +247,72 @@ describe('HTTP API', () => {
     expect(unknownInterview.response.status).toBe(404)
     expect(unknownInterview.body).toEqual({ error: 'Interview not found' })
   })
+
+  it('supports example answers, milestones, and separate answer-quality reviews', async () => {
+    const starter = (await request('/api/questions')).body.find((question) => question.source === 'starter')
+    expect(starter.exampleAnswer).toEqual(expect.any(String))
+    expect(starter.exampleAnswer.length).toBeGreaterThan(20)
+
+    const custom = await request('/api/questions', json('POST', {
+      prompt: 'How do you organize a busy week?',
+      category: 'behavioral',
+      exampleAnswer: 'I prioritize by deadline and impact, then communicate trade-offs early.',
+    }))
+    expect(custom.body.exampleAnswer).toContain('prioritize')
+
+    const createdInterview = await request('/api/interviews', json('POST', interview))
+    const readiness = await request(`/api/interviews/${createdInterview.body.id}/readiness`)
+    expect(readiness.body.milestones).toHaveLength(5)
+    expect(readiness.body.milestones.every((milestone) => milestone.completed === false)).toBe(true)
+    expect(readiness.body.quality.answerQualityPercentage).toBeNull()
+    expect(readiness.body.readiness.status).toBe('in-progress')
+
+    const milestone = readiness.body.milestones[0]
+    const toggled = await request(
+      `/api/interviews/${createdInterview.body.id}/milestones/${milestone.id}`,
+      json('PATCH', { completed: true }),
+    )
+    expect(toggled.body).toMatchObject({ id: milestone.id, completed: true })
+
+    const createdAttempt = await request('/api/practice-attempts', json('POST', {
+      interviewId: createdInterview.body.id,
+      questionId: starter.id,
+      answer: 'I organized the team around a clear decision and result.',
+      confidence: 2,
+    }))
+    const reviewed = await request(`/api/practice-attempts/${createdAttempt.body.id}/quality`, json('PATCH', {
+      directAnswer: 2,
+      specificExample: 1,
+      ownership: 2,
+      result: 1,
+      clarity: 2,
+    }))
+    expect(reviewed.body).toMatchObject({
+      confidence: 2,
+      directAnswer: 2,
+      specificExample: 1,
+      ownership: 2,
+      result: 1,
+      clarity: 2,
+    })
+
+    const updatedReadiness = await request(`/api/interviews/${createdInterview.body.id}/readiness`)
+    expect(updatedReadiness.body.quality).toMatchObject({ reviewedCount: 1, averageScore: 8, answerQualityPercentage: 80 })
+    expect(updatedReadiness.body.readiness.readinessPercentage).toBe(50)
+  })
+
+  it('rejects invalid readiness updates and unknown resources', async () => {
+    const invalidMilestone = await request('/api/interviews/999/readiness')
+    expect(invalidMilestone.response.status).toBe(404)
+
+    const invalidQuality = await request('/api/practice-attempts/999/quality', json('PATCH', {
+      directAnswer: 3,
+      specificExample: 1,
+      ownership: 1,
+      result: 1,
+      clarity: 1,
+    }))
+    expect(invalidQuality.response.status).toBe(400)
+    expect(invalidQuality.body).toEqual({ error: 'directAnswer must be an integer from 0 to 2' })
+  })
 })

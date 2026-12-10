@@ -13,13 +13,17 @@ import {
   getPracticeAttempt,
   getQuestion,
   getQuestionByPrompt,
+  listInterviewMilestones,
   listInterviews,
   listPracticeAttempts,
   listQuestions,
+  setInterviewMilestone,
   updateInterview,
+  updatePracticeQuality,
   updateQuestion,
   QUESTION_CATEGORIES,
 } from './db.js'
+import { calculateAnswerQuality, calculateReadiness } from './readiness.js'
 
 const supportedQuestionCategories = new Set(QUESTION_CATEGORIES)
 
@@ -85,7 +89,11 @@ function questionInput(body = {}) {
   if (!supportedQuestionCategories.has(category)) {
     throw apiError(400, 'category is not supported')
   }
-  return { prompt: requiredString(body.prompt, 'prompt'), category }
+  return {
+    prompt: requiredString(body.prompt, 'prompt'),
+    category,
+    exampleAnswer: optionalString(body.exampleAnswer, 'exampleAnswer'),
+  }
 }
 
 function attemptInput(body = {}) {
@@ -100,6 +108,23 @@ function attemptInput(body = {}) {
     answer: requiredString(body.answer, 'answer'),
     confidence: body.confidence,
   }
+}
+
+function milestoneInput(body = {}) {
+  if (typeof body.completed !== 'boolean') throw apiError(400, 'completed must be a boolean')
+  return { completed: body.completed }
+}
+
+function qualityInput(body = {}) {
+  const fields = ['directAnswer', 'specificExample', 'ownership', 'result', 'clarity']
+  const quality = {}
+  for (const field of fields) {
+    if (!Number.isInteger(body[field]) || body[field] < 0 || body[field] > 2) {
+      throw apiError(400, `${field} must be an integer from 0 to 2`)
+    }
+    quality[field] = body[field]
+  }
+  return quality
 }
 
 function rejectDuplicateQuestionPrompt(db, prompt, questionId) {
@@ -157,6 +182,32 @@ export function createApp(databaseOrOptions = {}) {
         attempts: listPracticeAttempts(db),
       }),
     })
+  })
+
+  app.get('/api/interviews/:id/readiness', (request, response) => {
+    const id = resourceId(request.params.id, 'Interview')
+    const interview = getInterview(db, id)
+    if (!interview) throw apiError(404, 'Interview not found')
+    const milestones = listInterviewMilestones(db, id)
+    const quality = calculateAnswerQuality(listPracticeAttempts(db, { interviewId: id }))
+    response.json({
+      interview,
+      milestones,
+      quality: {
+        ...quality,
+        answerQualityPercentage: quality.percentage,
+      },
+      readiness: calculateReadiness(milestones, quality),
+    })
+  })
+
+  app.patch('/api/interviews/:interviewId/milestones/:milestoneId', (request, response) => {
+    const interviewId = resourceId(request.params.interviewId, 'Interview')
+    const milestoneId = resourceId(request.params.milestoneId, 'Milestone')
+    if (!getInterview(db, interviewId)) throw apiError(404, 'Interview not found')
+    const milestone = setInterviewMilestone(db, interviewId, milestoneId, milestoneInput(request.body).completed)
+    if (!milestone) throw apiError(404, 'Milestone not found')
+    response.json(milestone)
   })
 
   app.get('/api/interviews/:id', (request, response) => {
@@ -236,6 +287,14 @@ export function createApp(databaseOrOptions = {}) {
     const attempt = getPracticeAttempt(db, resourceId(request.params.id, 'Practice attempt'))
     if (!attempt) throw apiError(404, 'Practice attempt not found')
     response.json(attempt)
+  })
+
+  app.patch('/api/practice-attempts/:id/quality', (request, response) => {
+    const id = resourceId(request.params.id, 'Practice attempt')
+    const quality = qualityInput(request.body)
+    if (!getPracticeAttempt(db, id)) throw apiError(404, 'Practice attempt not found')
+    const updated = updatePracticeQuality(db, id, quality)
+    response.json(updated)
   })
 
   if (frontendPath && existsSync(frontendPath)) {
