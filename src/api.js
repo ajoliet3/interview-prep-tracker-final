@@ -41,6 +41,14 @@ export function getInterview(id) {
   return request(`/api/interviews/${id}`)
 }
 
+export function getInterviewReadiness(id) {
+  return request(`/api/interviews/${id}/readiness`)
+}
+
+export function updateMilestone(interviewId, milestoneId, completed) {
+  return request(`/api/interviews/${interviewId}/milestones/${milestoneId}`, jsonRequest('PATCH', { completed }))
+}
+
 export function createInterview(interview) {
   return request('/api/interviews', jsonRequest('POST', interview))
 }
@@ -87,6 +95,10 @@ export function listPracticeAttempts(filters = {}) {
 
 export function getPracticeAttempt(id) {
   return request(`/api/practice-attempts/${id}`)
+}
+
+export function updatePracticeQuality(id, quality) {
+  return request(`/api/practice-attempts/${id}/quality`, jsonRequest('PATCH', quality))
 }
 
 export function createPracticeAttempt(attempt) {
