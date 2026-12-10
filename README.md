@@ -6,7 +6,7 @@ database.
 
 ## Setup and start
 
-From this folder (`ps2-web-app`), install the dependencies:
+From the repository root, install the dependencies:
 
 ```sh
 npm install

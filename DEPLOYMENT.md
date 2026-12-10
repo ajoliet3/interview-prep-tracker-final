@@ -2,17 +2,17 @@
 
 ## Render web service
 
-- Root directory: `ps2-web-app`
+- Root directory: leave blank; the repository root contains the app
 - Runtime: Node
 - Build command: `npm ci && npm run build`
 - Start command: `npm run start:prod`
 - Health check path: `/api/health`
-- Automatic deploys: off; GitHub Actions triggers deployment after checks pass
+- Automatic deploys: on from the repository's `main` branch
 
 ## Persistent disk
 
 - Mount path: `/var/data`
-- `DATABASE_PATH`: `/var/data/interview-prep.db`
+- `DATABASE_PATH`: `/tmp/interview-prep.db` on the free Render plan, or `/var/data/interview-prep.db` when using a persistent disk
 
 ## Secrets
 
