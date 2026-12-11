@@ -166,6 +166,33 @@ describe('server restart persistence', () => {
     }))
     expect(review.status).toBe(200)
 
+    const secondInterviewResponse = await fetch(`${first.baseUrl}/api/interviews`, json('POST', {
+      company: ' restart logistics ',
+      role: 'Data Analyst',
+      interviewType: 'technical',
+      dateTime: '2026-10-16T09:00:00.000Z',
+      jobDescription: 'Analyze operations data.',
+      notes: '',
+    }))
+    expect(secondInterviewResponse.status).toBe(201)
+    const companies = await fetch(`${first.baseUrl}/api/companies`)
+    const company = (await companies.json()).find((item) => item.displayName === 'Restart Logistics')
+    const workspace = await fetch(`${first.baseUrl}/api/companies/${company.id}`)
+    const workspaceBody = await workspace.json()
+    const analystRole = workspaceBody.roles.find((role) => role.roleName === 'Data Analyst')
+    const companyUpdate = await fetch(`${first.baseUrl}/api/companies/${company.id}`, json('PUT', {
+      facts: 'A logistics company serving regional distribution networks.',
+      talkingPoints: 'Connect process improvement to reliable service.',
+      questionsToAsk: 'How does the team measure operational impact?',
+    }))
+    expect(companyUpdate.status).toBe(200)
+    const roleUpdate = await fetch(`${first.baseUrl}/api/companies/${company.id}/roles/${analystRole.id}`, json('PUT', {
+      requirements: 'Use data to investigate process performance.',
+      talkingPoints: 'Explain a concrete analysis and measurable result.',
+      questionsToAsk: 'What data would I work with first?',
+    }))
+    expect(roleUpdate.status).toBe(200)
+
     await stopServer(first.child)
     const second = await startServer(databasePath)
 
@@ -195,5 +222,13 @@ describe('server restart persistence', () => {
 
     const persistedQuestions = await fetch(`${second.baseUrl}/api/questions`)
     expect((await persistedQuestions.json())[0].exampleAnswer).toEqual(expect.any(String))
+
+    const persistedCompanies = await fetch(`${second.baseUrl}/api/companies`)
+    const persistedCompany = (await persistedCompanies.json()).find((item) => item.id === company.id)
+    expect(persistedCompany).toMatchObject({ displayName: 'Restart Logistics', roleCount: 2 })
+    const persistedWorkspace = await fetch(`${second.baseUrl}/api/companies/${company.id}`)
+    const persistedWorkspaceBody = await persistedWorkspace.json()
+    expect(persistedWorkspaceBody.company.facts).toContain('regional distribution')
+    expect(persistedWorkspaceBody.roles.find((role) => role.id === analystRole.id).requirements).toContain('process performance')
   }, 20_000)
 })
