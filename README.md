@@ -37,6 +37,16 @@ local API server on port 3001. Stop the running app with `Ctrl+C`.
 
 Interviews and custom questions can also be edited or deleted from their management views.
 
+## Final project rounds
+
+### Interview readiness plan and answer quality
+
+Round 1 adds an interview readiness plan with preparation milestones and a separate answer-quality
+review. After saving a practice answer, use the rubric beside the example strong answer to score
+whether the response answers directly, uses a specific example, explains ownership, includes a
+result, and stays clear and concise. The dashboard shows milestone completion, reviewed-answer
+quality, and a combined readiness estimate. Confidence remains a separate self-reported score.
+
 ## Persistence and restart check
 
 The server stores interviews, questions, and practice attempts in SQLite at
