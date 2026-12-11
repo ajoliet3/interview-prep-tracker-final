@@ -147,6 +147,25 @@ describe('server restart persistence', () => {
     expect(createAttempt.status).toBe(201)
     const practiceAttempt = await createAttempt.json()
 
+    const readiness = await fetch(`${first.baseUrl}/api/interviews/${interview.id}/readiness`)
+    expect(readiness.status).toBe(200)
+    const firstReadiness = await readiness.json()
+    const milestone = firstReadiness.milestones[0]
+    const completeMilestone = await fetch(
+      `${first.baseUrl}/api/interviews/${interview.id}/milestones/${milestone.id}`,
+      json('PATCH', { completed: true }),
+    )
+    expect(completeMilestone.status).toBe(200)
+
+    const review = await fetch(`${first.baseUrl}/api/practice-attempts/${practiceAttempt.id}/quality`, json('PATCH', {
+      directAnswer: 2,
+      specificExample: 2,
+      ownership: 1,
+      result: 2,
+      clarity: 1,
+    }))
+    expect(review.status).toBe(200)
+
     await stopServer(first.child)
     const second = await startServer(databasePath)
 
@@ -167,5 +186,14 @@ describe('server restart persistence', () => {
       answer: 'I would start by understanding the inventory constraints.',
       confidence: 4,
     })
+
+    const persistedReadiness = await fetch(`${second.baseUrl}/api/interviews/${interview.id}/readiness`)
+    expect(persistedReadiness.status).toBe(200)
+    const persistedReadinessBody = await persistedReadiness.json()
+    expect(persistedReadinessBody.milestones[0]).toMatchObject({ id: milestone.id, completed: true })
+    expect(persistedReadinessBody.quality).toMatchObject({ reviewedCount: 1, averageScore: 8, answerQualityPercentage: 80 })
+
+    const persistedQuestions = await fetch(`${second.baseUrl}/api/questions`)
+    expect((await persistedQuestions.json())[0].exampleAnswer).toEqual(expect.any(String))
   }, 20_000)
 })
