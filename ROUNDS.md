@@ -15,3 +15,17 @@ Whats new in round one is an actual rating of how good your response to an inter
 ### Why next (my own words)
 
 It was worth doing next because when before, you could add your upcoming interviews, practice questions, and then rate how confident you felt. The next step on getting prepared for an interview in my opinion would be seeing how well your answer would land in an actual interview.
+
+## 2. Company research workspace
+
+- **Spec:** docs/superpowers/specs/2026-12-11-company-research-design.md
+- **Plan:** docs/superpowers/plans/2026-12-11-company-research.md
+- **Commits:** 0a468b7..4f0a05a
+
+### What's new (my own words)
+
+In round 2, I added a section that allows the user to become familiar with the company they're applying to, and the role. Before, the user could see what company they had an interview for, because they would have entered it manually. Now, the use can get a good understanding of the company they're heading into an interview for.
+
+### Why next (my own words)
+
+This feature was worth doing next because after prepping the general questions for an interview, it is important to have a good background on the company and role you're interviewing for. This will help you be better prepared when they ask you questions like "Why this company" and "Why would you be a good fit for this role". It will also help you to come up with better questions to ask them.
