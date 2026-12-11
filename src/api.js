@@ -45,6 +45,22 @@ export function getInterviewReadiness(id) {
   return request(`/api/interviews/${id}/readiness`)
 }
 
+export function listCompanies() {
+  return request('/api/companies')
+}
+
+export function getCompanyWorkspace(id) {
+  return request(`/api/companies/${id}`)
+}
+
+export function updateCompanyResearch(id, values) {
+  return request(`/api/companies/${id}`, jsonRequest('PUT', values))
+}
+
+export function updateRoleResearch(companyId, roleId, values) {
+  return request(`/api/companies/${companyId}/roles/${roleId}`, jsonRequest('PUT', values))
+}
+
 export function updateMilestone(interviewId, milestoneId, completed) {
   return request(`/api/interviews/${interviewId}/milestones/${milestoneId}`, jsonRequest('PATCH', { completed }))
 }

@@ -7,20 +7,25 @@ import {
   deleteInterview,
   getDashboard,
   getInterviewReadiness,
+  getCompanyWorkspace,
   getRecommendations,
+  listCompanies,
   listInterviews,
   listPracticeAttempts,
   listQuestions,
   updateQuestion,
   updateInterview,
   updateMilestone,
+  updateCompanyResearch,
   updatePracticeQuality,
+  updateRoleResearch,
 } from './api'
 import { checkPassword } from './api'
 import { createInFlightGuard } from './inFlightGuard'
 import { clearPassword, readPassword, savePassword } from './password'
 import { AnswerQualityReview } from './AnswerQualityReview'
 import { ReadinessPanel } from './ReadinessPanel'
+import { CompanyWorkspace } from './CompanyWorkspace'
 import './App.css'
 
 const emptyInterview = {
@@ -88,6 +93,12 @@ function App() {
   const [readiness, setReadiness] = useState(null)
   const [readinessLoading, setReadinessLoading] = useState(false)
   const [readinessError, setReadinessError] = useState('')
+  const [companies, setCompanies] = useState([])
+  const [companyWorkspace, setCompanyWorkspace] = useState(null)
+  const [selectedCompanyId, setSelectedCompanyId] = useState(null)
+  const [companyLoading, setCompanyLoading] = useState(false)
+  const [companyError, setCompanyError] = useState('')
+  const [companySaving, setCompanySaving] = useState(false)
   const [interviews, setInterviews] = useState([])
   const [questions, setQuestions] = useState([])
   const [loading, setLoading] = useState(true)
@@ -165,6 +176,34 @@ function App() {
     }
   }, [])
 
+  const loadCompanyWorkspace = useCallback(async (companyId) => {
+    if (!companyId) return false
+    setCompanyLoading(true)
+    setCompanyError('')
+    try {
+      setSelectedCompanyId(companyId)
+      setCompanyWorkspace(await getCompanyWorkspace(companyId))
+      return true
+    } catch (error) {
+      setCompanyError(error.message || 'Unable to load company research.')
+      return false
+    } finally {
+      setCompanyLoading(false)
+    }
+  }, [])
+
+  const loadCompanies = useCallback(async () => {
+    setCompanyError('')
+    try {
+      const result = await listCompanies()
+      setCompanies(result)
+      const companyId = selectedCompanyId || result[0]?.id
+      if (companyId) await loadCompanyWorkspace(companyId)
+    } catch (error) {
+      setCompanyError(error.message || 'Unable to load companies.')
+    }
+  }, [loadCompanyWorkspace, selectedCompanyId])
+
   useEffect(() => {
     if (authenticated) refreshData()
   }, [authenticated, refreshData])
@@ -173,6 +212,10 @@ function App() {
     if (!authenticated) return
     void loadReadiness(dashboard?.upcomingInterviews?.[0]?.id)
   }, [authenticated, dashboard?.upcomingInterviews?.[0]?.id, loadReadiness])
+
+  useEffect(() => {
+    if (authenticated && view === 'companies') void loadCompanies()
+  }, [authenticated, loadCompanies, view])
 
   async function unlockApp(event) {
     event.preventDefault()
@@ -418,6 +461,40 @@ function App() {
     }
   }
 
+  function openCompanyResearch(companyId) {
+    changeView('companies')
+    void loadCompanyWorkspace(companyId)
+  }
+
+  async function saveCompany(values) {
+    if (!selectedCompanyId) return
+    setCompanySaving(true)
+    setCompanyError('')
+    try {
+      await updateCompanyResearch(selectedCompanyId, values)
+      await loadCompanies()
+    } catch (error) {
+      setCompanyError(error.message || 'Unable to save company research.')
+    } finally {
+      setCompanySaving(false)
+    }
+  }
+
+  async function saveRole(roleId, values) {
+    if (!selectedCompanyId) return
+    setCompanySaving(true)
+    setCompanyError('')
+    try {
+      await updateRoleResearch(selectedCompanyId, roleId, values)
+      await loadCompanies()
+      await refreshData(false)
+    } catch (error) {
+      setCompanyError(error.message || 'Unable to save role research.')
+    } finally {
+      setCompanySaving(false)
+    }
+  }
+
   async function saveQualityReview(quality) {
     if (!pendingQualityReview?.attempt?.id) return
     setQualityReviewSaving(true)
@@ -516,7 +593,7 @@ function App() {
           <h1>Interview Prep Tracker</h1>
         </div>
         <nav aria-label="Main navigation" className="main-nav">
-          {['dashboard', 'interviews', 'questions', 'practice', 'history'].map((item) => (
+          {['dashboard', 'interviews', 'companies', 'questions', 'practice', 'history'].map((item) => (
             <button
               aria-current={view === item ? 'page' : undefined}
               className={view === item ? 'nav-link active' : 'nav-link'}
@@ -550,6 +627,8 @@ function App() {
               interviews={upcomingInterviews}
               needsPractice={needsPractice}
               onToggleMilestone={toggleReadinessMilestone}
+              onOpenResearch={openCompanyResearch}
+              researchReminder={dashboard?.researchReminder}
               readiness={readiness}
               readinessError={readinessError}
               readinessLoading={readinessLoading}
@@ -587,6 +666,19 @@ function App() {
               questions={questions}
               saving={questionSaving}
               search={questionSearch}
+            />
+          )}
+          {view === 'companies' && (
+            <CompaniesView
+              companies={companies}
+              error={companyError}
+              loading={companyLoading}
+              onSelect={loadCompanyWorkspace}
+              selectedCompanyId={selectedCompanyId}
+              onSaveCompany={saveCompany}
+              onSaveRole={saveRole}
+              saving={companySaving}
+              workspace={companyWorkspace}
             />
           )}
           {view === 'practice' && (
@@ -631,7 +723,24 @@ function App() {
   )
 }
 
-function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterviews, onStartPractice, onToggleMilestone, readiness, readinessError, readinessLoading }) {
+function CompaniesView({ companies, error, loading, onSelect, selectedCompanyId, onSaveCompany, onSaveRole, saving, workspace }) {
+  return (
+    <div className="page-grid companies-page">
+      <section className="page-intro">
+        <p className="section-kicker">Companies</p>
+        <h2>Research once, prepare better.</h2>
+        <p>Keep company facts reusable while tailoring requirements and talking points to each role.</p>
+      </section>
+      <section className="company-picker content-section">
+        <div className="section-heading"><div><p className="section-kicker">Your research library</p><h2>Saved companies</h2></div><span className="context-note">{companies.length} saved</span></div>
+        {companies.length ? <div className="company-list">{companies.map((company) => <button className={company.id === selectedCompanyId ? 'company-option selected' : 'company-option'} key={company.id} onClick={() => onSelect(company.id)} type="button"><span>{company.displayName}</span><small>{company.complete ? 'Required research complete' : 'Research incomplete'}</small></button>)}</div> : <div className="empty-state"><p>Add an interview to create a company workspace.</p></div>}
+      </section>
+      <CompanyWorkspace error={error} loading={loading} onSaveCompany={onSaveCompany} onSaveRole={onSaveRole} saving={saving} workspace={workspace} />
+    </div>
+  )
+}
+
+function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterviews, onOpenResearch, onStartPractice, onToggleMilestone, readiness, readinessError, readinessLoading, researchReminder }) {
   const nextInterview = interviews[0]
 
   return (
@@ -641,6 +750,13 @@ function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterv
         <h2>Focus your next practice session.</h2>
         <p>Start with the interview coming up soonest, then use the recommendations to choose what deserves attention.</p>
       </section>
+
+      {researchReminder && (
+        <section className="research-reminder content-section" role="status">
+          <div><p className="section-kicker">Research reminder</p><h2>Prepare for {researchReminder.roleName} at {researchReminder.companyName}.</h2><p>{researchReminder.missing.join(', ')} still need attention.</p></div>
+          <button className="secondary-button" onClick={() => onOpenResearch(researchReminder.companyId)} type="button">Open company research</button>
+        </section>
+      )}
 
       {nextInterview && (
         <ReadinessPanel
