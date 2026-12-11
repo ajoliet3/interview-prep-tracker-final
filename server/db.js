@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { normalizeCompanyName, normalizeRoleName } from './research.js'
 
 export const QUESTION_CATEGORIES = [
   'behavioral',
@@ -75,6 +76,18 @@ const attemptColumns = `
   ownership, result, clarity, created_at AS createdAt
 `
 
+const companyColumns = `
+  id, display_name AS displayName, normalized_name AS normalizedName,
+  facts, talking_points AS talkingPoints, questions_to_ask AS questionsToAsk,
+  created_at AS createdAt, updated_at AS updatedAt
+`
+
+const roleResearchColumns = `
+  id, company_id AS companyId, role_name AS roleName, normalized_name AS normalizedName,
+  requirements, talking_points AS talkingPoints, questions_to_ask AS questionsToAsk,
+  created_at AS createdAt, updated_at AS updatedAt
+`
+
 export function createDatabase(filename) {
   const db = new Database(filename)
   db.pragma('foreign_keys = ON')
@@ -123,6 +136,30 @@ export function createDatabase(filename) {
       position INTEGER NOT NULL,
       UNIQUE (interview_id, position)
     );
+
+    CREATE TABLE IF NOT EXISTS companies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      display_name TEXT NOT NULL,
+      normalized_name TEXT NOT NULL UNIQUE,
+      facts TEXT NOT NULL DEFAULT '',
+      talking_points TEXT NOT NULL DEFAULT '',
+      questions_to_ask TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS role_research (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      role_name TEXT NOT NULL,
+      normalized_name TEXT NOT NULL,
+      requirements TEXT NOT NULL DEFAULT '',
+      talking_points TEXT NOT NULL DEFAULT '',
+      questions_to_ask TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (company_id, normalized_name)
+    );
   `)
 
   const addColumnIfMissing = (table, column, definition) => {
@@ -135,6 +172,8 @@ export function createDatabase(filename) {
   addColumnIfMissing('practice_attempts', 'ownership', 'INTEGER')
   addColumnIfMissing('practice_attempts', 'result', 'INTEGER')
   addColumnIfMissing('practice_attempts', 'clarity', 'INTEGER')
+  addColumnIfMissing('interviews', 'company_id', 'INTEGER REFERENCES companies(id)')
+  addColumnIfMissing('interviews', 'role_research_id', 'INTEGER REFERENCES role_research(id)')
 
   const timestamp = new Date().toISOString()
   const seed = db.prepare(`
@@ -158,11 +197,52 @@ export function createDatabase(filename) {
 }
 
 export function listInterviews(db) {
+  const interviews = db.prepare(`SELECT id FROM interviews ORDER BY date_time, id`).all()
+  interviews.forEach(({ id }) => ensureInterviewResearch(db, id))
   return db.prepare(`SELECT ${interviewColumns} FROM interviews ORDER BY date_time, id`).all()
 }
 
 export function getInterview(db, id) {
+  ensureInterviewResearch(db, id)
   return db.prepare(`SELECT ${interviewColumns} FROM interviews WHERE id = ?`).get(id)
+}
+
+export function ensureCompanyResearch(db, companyName, roleName) {
+  const timestamp = new Date().toISOString()
+  const normalizedCompany = normalizeCompanyName(companyName)
+  const normalizedRole = normalizeRoleName(roleName)
+  let company = db.prepare('SELECT * FROM companies WHERE normalized_name = ?').get(normalizedCompany)
+  if (!company) {
+    const result = db.prepare(`
+      INSERT INTO companies (display_name, normalized_name, created_at, updated_at)
+      VALUES (?, ?, ?, ?)
+    `).run(String(companyName).trim(), normalizedCompany, timestamp, timestamp)
+    company = db.prepare('SELECT * FROM companies WHERE id = ?').get(result.lastInsertRowid)
+  }
+  let role = db.prepare(`
+    SELECT * FROM role_research WHERE company_id = ? AND normalized_name = ?
+  `).get(company.id, normalizedRole)
+  if (!role) {
+    const result = db.prepare(`
+      INSERT INTO role_research (company_id, role_name, normalized_name, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(company.id, String(roleName).trim(), normalizedRole, timestamp, timestamp)
+    role = db.prepare('SELECT * FROM role_research WHERE id = ?').get(result.lastInsertRowid)
+  }
+  return {
+    company: db.prepare(`SELECT ${companyColumns} FROM companies WHERE id = ?`).get(company.id),
+    role: db.prepare(`SELECT ${roleResearchColumns} FROM role_research WHERE id = ?`).get(role.id),
+  }
+}
+
+export function ensureInterviewResearch(db, interviewId) {
+  const interview = db.prepare('SELECT id, company, role, company_id AS companyId, role_research_id AS roleResearchId FROM interviews WHERE id = ?').get(interviewId)
+  if (!interview) return undefined
+  if (interview.companyId && interview.roleResearchId) return interview
+  const { company, role } = ensureCompanyResearch(db, interview.company, interview.role)
+  db.prepare('UPDATE interviews SET company_id = ?, role_research_id = ? WHERE id = ?')
+    .run(company.id, role.id, interview.id)
+  return { ...interview, companyId: company.id, roleResearchId: role.id }
 }
 
 export function createInterview(db, interview) {
@@ -181,6 +261,9 @@ export function createInterview(db, interview) {
     timestamp,
     timestamp,
   )
+  const associations = ensureCompanyResearch(db, interview.company, interview.role)
+  db.prepare('UPDATE interviews SET company_id = ?, role_research_id = ? WHERE id = ?')
+    .run(associations.company.id, associations.role.id, result.lastInsertRowId)
   const milestones = db.prepare(`
     INSERT INTO interview_milestones (interview_id, title, position)
     VALUES (?, ?, ?)
@@ -206,6 +289,11 @@ export function updateInterview(db, id, interview) {
     timestamp,
     id,
   )
+  if (result.changes) {
+    const associations = ensureCompanyResearch(db, interview.company, interview.role)
+    db.prepare('UPDATE interviews SET company_id = ?, role_research_id = ? WHERE id = ?')
+      .run(associations.company.id, associations.role.id, id)
+  }
   return result.changes ? getInterview(db, id) : undefined
 }
 
@@ -329,4 +417,45 @@ export function getInterviewWithPractice(db, id) {
     ...interview,
     attempts: listPracticeAttempts(db, { interviewId: id }),
   }
+}
+
+export function listCompanies(db) {
+  return db.prepare(`SELECT ${companyColumns} FROM companies ORDER BY display_name, id`).all()
+}
+
+export function getCompany(db, id) {
+  return db.prepare(`SELECT ${companyColumns} FROM companies WHERE id = ?`).get(id)
+}
+
+export function getRoleResearch(db, companyId, roleId) {
+  return db.prepare(`SELECT ${roleResearchColumns} FROM role_research WHERE company_id = ? AND id = ?`).get(companyId, roleId)
+}
+
+export function getCompanyWorkspace(db, companyId) {
+  const company = getCompany(db, companyId)
+  if (!company) return undefined
+  const roles = db.prepare(`SELECT ${roleResearchColumns} FROM role_research WHERE company_id = ? ORDER BY role_name, id`).all(companyId)
+  const interviews = db.prepare(`
+    SELECT ${interviewColumns}, role_research_id AS roleResearchId
+    FROM interviews WHERE company_id = ? ORDER BY date_time, id
+  `).all(companyId)
+  return { company, roles, interviews }
+}
+
+export function updateCompanyResearch(db, companyId, values) {
+  const timestamp = new Date().toISOString()
+  const result = db.prepare(`
+    UPDATE companies SET facts = ?, talking_points = ?, questions_to_ask = ?, updated_at = ?
+    WHERE id = ?
+  `).run(values.facts, values.talkingPoints, values.questionsToAsk, timestamp, companyId)
+  return result.changes ? getCompany(db, companyId) : undefined
+}
+
+export function updateRoleResearch(db, companyId, roleId, values) {
+  const timestamp = new Date().toISOString()
+  const result = db.prepare(`
+    UPDATE role_research SET requirements = ?, talking_points = ?, questions_to_ask = ?, updated_at = ?
+    WHERE id = ? AND company_id = ?
+  `).run(values.requirements, values.talkingPoints, values.questionsToAsk, timestamp, roleId, companyId)
+  return result.changes ? getRoleResearch(db, companyId, roleId) : undefined
 }
