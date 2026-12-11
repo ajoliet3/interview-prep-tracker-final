@@ -6,16 +6,21 @@ import {
   deleteQuestion,
   deleteInterview,
   getDashboard,
+  getInterviewReadiness,
   getRecommendations,
   listInterviews,
   listPracticeAttempts,
   listQuestions,
   updateQuestion,
   updateInterview,
+  updateMilestone,
+  updatePracticeQuality,
 } from './api'
 import { checkPassword } from './api'
 import { createInFlightGuard } from './inFlightGuard'
 import { clearPassword, readPassword, savePassword } from './password'
+import { AnswerQualityReview } from './AnswerQualityReview'
+import { ReadinessPanel } from './ReadinessPanel'
 import './App.css'
 
 const emptyInterview = {
@@ -80,6 +85,9 @@ function App() {
   const [checkingPassword, setCheckingPassword] = useState(false)
   const [view, setView] = useState('dashboard')
   const [dashboard, setDashboard] = useState(null)
+  const [readiness, setReadiness] = useState(null)
+  const [readinessLoading, setReadinessLoading] = useState(false)
+  const [readinessError, setReadinessError] = useState('')
   const [interviews, setInterviews] = useState([])
   const [questions, setQuestions] = useState([])
   const [loading, setLoading] = useState(true)
@@ -108,6 +116,9 @@ function App() {
   const [practiceSaving, setPracticeSaving] = useState(false)
   const [practiceLoading, setPracticeLoading] = useState(false)
   const [practiceComplete, setPracticeComplete] = useState(false)
+  const [pendingQualityReview, setPendingQualityReview] = useState(null)
+  const [qualityReviewError, setQualityReviewError] = useState('')
+  const [qualityReviewSaving, setQualityReviewSaving] = useState(false)
   const [practiceHistory, setPracticeHistory] = useState([])
   const [practiceHistoryError, setPracticeHistoryError] = useState('')
   const [practiceHistoryLoading, setPracticeHistoryLoading] = useState(false)
@@ -136,9 +147,32 @@ function App() {
     }
   }, [])
 
+  const loadReadiness = useCallback(async (interviewId) => {
+    if (!interviewId) {
+      setReadiness(null)
+      return false
+    }
+    setReadinessLoading(true)
+    setReadinessError('')
+    try {
+      setReadiness(await getInterviewReadiness(interviewId))
+      return true
+    } catch (error) {
+      setReadinessError(error.message || 'Unable to load the readiness plan.')
+      return false
+    } finally {
+      setReadinessLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (authenticated) refreshData()
   }, [authenticated, refreshData])
+
+  useEffect(() => {
+    if (!authenticated) return
+    void loadReadiness(dashboard?.upcomingInterviews?.[0]?.id)
+  }, [authenticated, dashboard?.upcomingInterviews?.[0]?.id, loadReadiness])
 
   async function unlockApp(event) {
     event.preventDefault()
@@ -371,6 +405,38 @@ function App() {
     }
   }, [historyRefreshKey, view])
 
+  async function toggleReadinessMilestone(milestoneId, completed) {
+    if (!readiness?.interview?.id) return
+    try {
+      await updateMilestone(readiness.interview.id, milestoneId, completed)
+      await Promise.all([
+        loadReadiness(readiness.interview.id),
+        refreshData(false),
+      ])
+    } catch (error) {
+      setReadinessError(error.message || 'Unable to update this milestone.')
+    }
+  }
+
+  async function saveQualityReview(quality) {
+    if (!pendingQualityReview?.attempt?.id) return
+    setQualityReviewSaving(true)
+    setQualityReviewError('')
+    try {
+      await updatePracticeQuality(pendingQualityReview.attempt.id, quality)
+      setPendingQualityReview(null)
+      await Promise.all([
+        refreshData(false),
+        loadReadiness(practiceInterviewId),
+        loadPracticeRecommendations(practiceInterviewId),
+      ])
+    } catch (error) {
+      setQualityReviewError(error.message || 'Unable to save this answer-quality review.')
+    } finally {
+      setQualityReviewSaving(false)
+    }
+  }
+
   async function savePractice(event) {
     event.preventDefault()
     const answer = practiceDraft.answer.trim()
@@ -400,12 +466,13 @@ function App() {
       setPracticeSaving(true)
       setPracticeError('')
       try {
-        await createPracticeAttempt({
+        const createdAttempt = await createPracticeAttempt({
           interviewId: practiceDraft.interviewId,
           questionId: practiceDraft.questionId,
           answer,
           confidence: practiceDraft.confidence,
         })
+        setPendingQualityReview({ attempt: createdAttempt, question })
         setPracticeComplete(true)
         await Promise.all([
           refreshData(false),
@@ -482,6 +549,10 @@ function App() {
               categoryProgress={categoryProgress}
               interviews={upcomingInterviews}
               needsPractice={needsPractice}
+              onToggleMilestone={toggleReadinessMilestone}
+              readiness={readiness}
+              readinessError={readinessError}
+              readinessLoading={readinessLoading}
               onManageInterviews={() => changeView('interviews')}
               onStartPractice={beginPractice}
             />
@@ -526,6 +597,7 @@ function App() {
               error={practiceError}
               interview={practiceInterview}
               loading={practiceLoading}
+              onSaveQuality={saveQualityReview}
               onAnswerChange={(event) => setPracticeDraft((current) => ({ ...current, answer: event.target.value }))}
               onChooseConfidence={(confidence) => setPracticeDraft((current) => ({ ...current, confidence }))}
               onDone={() => changeView('dashboard')}
@@ -536,6 +608,9 @@ function App() {
               onRetry={() => void loadPracticeRecommendations(practiceInterviewId)}
               onSubmit={savePractice}
               question={recommendations[0]}
+              qualityReview={pendingQualityReview}
+              qualityReviewError={qualityReviewError}
+              qualityReviewSaving={qualityReviewSaving}
               recommendationError={recommendationError}
               saving={practiceSaving}
             />
@@ -556,7 +631,7 @@ function App() {
   )
 }
 
-function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterviews, onStartPractice }) {
+function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterviews, onStartPractice, onToggleMilestone, readiness, readinessError, readinessLoading }) {
   const nextInterview = interviews[0]
 
   return (
@@ -566,6 +641,15 @@ function Dashboard({ categoryProgress, interviews, needsPractice, onManageInterv
         <h2>Focus your next practice session.</h2>
         <p>Start with the interview coming up soonest, then use the recommendations to choose what deserves attention.</p>
       </section>
+
+      {nextInterview && (
+        <ReadinessPanel
+          error={readinessError}
+          loading={readinessLoading}
+          onToggleMilestone={onToggleMilestone}
+          readiness={readiness}
+        />
+      )}
 
       <section aria-labelledby="upcoming-heading" className="content-section">
         <div className="section-heading">
@@ -774,7 +858,7 @@ function QuestionLibrary({ categoryFilter, editingId, form, formError, onCancel,
   )
 }
 
-function PracticeView({ answer, complete, confidence, error, interview, loading, onAnswerChange, onChooseConfidence, onDone, onNext, onRetry, onSubmit, question, recommendationError, saving }) {
+function PracticeView({ answer, complete, confidence, error, interview, loading, onAnswerChange, onChooseConfidence, onDone, onNext, onRetry, onSaveQuality, onSubmit, question, qualityReview, qualityReviewError, qualityReviewSaving, recommendationError, saving }) {
   if (!interview) {
     return <EmptyState message="Choose an upcoming interview from the dashboard to begin tailored practice." />
   }
@@ -797,6 +881,24 @@ function PracticeView({ answer, complete, confidence, error, interview, loading,
   }
 
   if (complete) {
+    if (qualityReview) {
+      return (
+        <div className="page-grid practice-view">
+          <section className="page-intro">
+            <p className="section-kicker">Practice saved</p>
+            <h2>Now review the answer itself.</h2>
+            <p>Your confidence score is saved separately. Use the example and rubric to score answer quality.</p>
+          </section>
+          <AnswerQualityReview
+            attempt={qualityReview.attempt}
+            error={qualityReviewError}
+            onSave={onSaveQuality}
+            question={qualityReview.question}
+            saving={qualityReviewSaving}
+          />
+        </div>
+      )
+    }
     return (
       <section aria-labelledby="practice-complete-heading" className="practice-complete">
         <p className="section-kicker">Practice saved</p>
