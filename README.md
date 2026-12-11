@@ -47,6 +47,13 @@ whether the response answers directly, uses a specific example, explains ownersh
 result, and stays clear and concise. The dashboard shows milestone completion, reviewed-answer
 quality, and a combined readiness estimate. Confidence remains a separate self-reported score.
 
+### Company research workspace
+
+Round 2 adds a Companies page with reusable company facts, talking points, and questions to ask,
+plus separate role-specific research sections. Adding interviews for the same company reuses one
+workspace, and the dashboard reminds you when the next interview still needs required company or
+role research.
+
 ## Persistence and restart check
 
 The server stores interviews, questions, and practice attempts in SQLite at
