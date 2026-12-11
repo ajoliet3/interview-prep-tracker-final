@@ -315,4 +315,70 @@ describe('HTTP API', () => {
     expect(invalidQuality.response.status).toBe(400)
     expect(invalidQuality.body).toEqual({ error: 'directAnswer must be an integer from 0 to 2' })
   })
+
+  it('reuses companies, separates roles, and exposes editable research workspaces', async () => {
+    const future = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    const first = await request('/api/interviews', json('POST', {
+      ...interview,
+      company: 'Figma',
+      role: 'Operations Intern',
+      dateTime: future,
+    }))
+    const second = await request('/api/interviews', json('POST', {
+      ...interview,
+      company: ' figma ',
+      role: 'Data Analyst',
+      dateTime: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+    }))
+    expect(first.response.status).toBe(201)
+    expect(second.response.status).toBe(201)
+
+    const companies = await request('/api/companies')
+    expect(companies.body.filter((company) => company.displayName.toLowerCase() === 'figma')).toHaveLength(1)
+    const company = companies.body.find((item) => item.displayName.toLowerCase() === 'figma')
+    expect(company.roleCount).toBe(2)
+    expect(company.complete).toBe(false)
+
+    const workspace = await request(`/api/companies/${company.id}`)
+    expect(workspace.body.roles.map((role) => role.roleName).sort()).toEqual(['Data Analyst', 'Operations Intern'])
+    const operations = workspace.body.roles.find((role) => role.roleName === 'Operations Intern')
+    const incompleteDashboard = await request('/api/dashboard')
+    expect(incompleteDashboard.body.researchReminder).toMatchObject({ companyId: company.id })
+    expect(incompleteDashboard.body.researchReminder.missing).toContain('role requirements')
+    const updatedCompany = await request(`/api/companies/${company.id}`, json('PUT', {
+      facts: 'Design and collaboration software company.',
+      talkingPoints: 'Connect product design to operational scale.',
+      questionsToAsk: 'How does this team measure impact?',
+    }))
+    expect(updatedCompany.body.facts).toContain('collaboration')
+
+    const updatedRole = await request(`/api/companies/${company.id}/roles/${operations.id}`, json('PUT', {
+      requirements: 'Coordinate cross-functional operations and analyze process data.',
+      talkingPoints: 'Discuss structured problem solving and team communication.',
+      questionsToAsk: 'What would success look like in the first 90 days?',
+    }))
+    expect(updatedRole.body.requirements).toContain('process data')
+
+    const dashboard = await request('/api/dashboard')
+    expect(dashboard.body.researchReminder).toBeNull()
+  })
+
+  it('keeps company research after an interview is deleted', async () => {
+    const created = await request('/api/interviews', json('POST', {
+      ...interview,
+      company: 'Research Retained Co',
+      role: 'Research Intern',
+      dateTime: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
+    }))
+    const companies = await request('/api/companies')
+    const company = companies.body.find((item) => item.displayName === 'Research Retained Co')
+    await request(`/api/companies/${company.id}`, json('PUT', {
+      facts: 'Important facts', talkingPoints: '', questionsToAsk: '',
+    }))
+    const removed = await request(`/api/interviews/${created.body.id}`, { method: 'DELETE' })
+    expect(removed.response.status).toBe(204)
+    const workspace = await request(`/api/companies/${company.id}`)
+    expect(workspace.body.company.facts).toBe('Important facts')
+    expect(workspace.body.interviews).toEqual([])
+  })
 })

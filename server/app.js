@@ -10,20 +10,26 @@ import {
   deleteInterview,
   deleteQuestion,
   getInterview,
+  getCompany,
+  getCompanyWorkspace,
   getPracticeAttempt,
   getQuestion,
   getQuestionByPrompt,
   listInterviewMilestones,
+  listCompanies,
   listInterviews,
   listPracticeAttempts,
   listQuestions,
   setInterviewMilestone,
   updateInterview,
+  updateCompanyResearch,
   updatePracticeQuality,
+  updateRoleResearch,
   updateQuestion,
   QUESTION_CATEGORIES,
 } from './db.js'
 import { calculateAnswerQuality, calculateReadiness } from './readiness.js'
+import { researchCompletion } from './research.js'
 
 const supportedQuestionCategories = new Set(QUESTION_CATEGORIES)
 
@@ -127,6 +133,15 @@ function qualityInput(body = {}) {
   return quality
 }
 
+function researchInput(body = {}, fields) {
+  const values = {}
+  for (const field of fields) {
+    if (typeof body[field] !== 'string') throw apiError(400, `${field} must be a string`)
+    values[field] = body[field]
+  }
+  return values
+}
+
 function rejectDuplicateQuestionPrompt(db, prompt, questionId) {
   const matchingQuestion = getQuestionByPrompt(db, prompt)
   if (matchingQuestion && matchingQuestion.id !== questionId) {
@@ -159,11 +174,29 @@ export function createApp(databaseOrOptions = {}) {
   })
 
   app.get('/api/dashboard', (_request, response) => {
-    response.json(buildDashboard({
+    const dashboard = buildDashboard({
       interviews: listInterviews(db),
       questions: listQuestions(db),
       attempts: listPracticeAttempts(db),
-    }))
+    })
+    const nextInterview = dashboard.upcomingInterviews[0]
+    if (!nextInterview?.companyId || !nextInterview.roleResearchId) {
+      dashboard.researchReminder = null
+    } else {
+      const workspace = getCompanyWorkspace(db, nextInterview.companyId)
+      const role = workspace?.roles.find((item) => item.id === nextInterview.roleResearchId)
+      const completion = researchCompletion(workspace?.company, role)
+      dashboard.researchReminder = completion.companyComplete && completion.roleComplete
+        ? null
+        : {
+            companyId: nextInterview.companyId,
+            roleId: nextInterview.roleResearchId,
+            companyName: workspace.company.displayName,
+            roleName: role.roleName,
+            missing: completion.missing,
+          }
+    }
+    response.json(dashboard)
   })
 
   app.post('/api/interviews', (request, response) => {
@@ -294,6 +327,45 @@ export function createApp(databaseOrOptions = {}) {
     const quality = qualityInput(request.body)
     if (!getPracticeAttempt(db, id)) throw apiError(404, 'Practice attempt not found')
     const updated = updatePracticeQuality(db, id, quality)
+    response.json(updated)
+  })
+
+  app.get('/api/companies', (_request, response) => {
+    const summaries = listCompanies(db).map((company) => {
+      const workspace = getCompanyWorkspace(db, company.id)
+      const completion = researchCompletion(company, workspace.roles[0])
+      return {
+        ...company,
+        roleCount: workspace.roles.length,
+        complete: workspace.roles.length > 0 && workspace.roles.every((role) => (
+          researchCompletion(company, role).companyComplete && researchCompletion(company, role).roleComplete
+        )),
+        missing: completion.missing,
+      }
+    })
+    response.json(summaries)
+  })
+
+  app.get('/api/companies/:id', (request, response) => {
+    const workspace = getCompanyWorkspace(db, resourceId(request.params.id, 'Company'))
+    if (!workspace) throw apiError(404, 'Company not found')
+    response.json(workspace)
+  })
+
+  app.put('/api/companies/:id', (request, response) => {
+    const id = resourceId(request.params.id, 'Company')
+    const values = researchInput(request.body, ['facts', 'talkingPoints', 'questionsToAsk'])
+    const updated = updateCompanyResearch(db, id, values)
+    if (!updated) throw apiError(404, 'Company not found')
+    response.json(updated)
+  })
+
+  app.put('/api/companies/:companyId/roles/:roleId', (request, response) => {
+    const companyId = resourceId(request.params.companyId, 'Company')
+    const roleId = resourceId(request.params.roleId, 'Role')
+    const values = researchInput(request.body, ['requirements', 'talkingPoints', 'questionsToAsk'])
+    const updated = updateRoleResearch(db, companyId, roleId, values)
+    if (!updated) throw apiError(404, 'Role research not found')
     response.json(updated)
   })
 

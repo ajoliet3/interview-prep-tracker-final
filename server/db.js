@@ -62,7 +62,7 @@ const DEFAULT_MILESTONES = [
 const interviewColumns = `
   id, company, role, interview_type AS interviewType, date_time AS dateTime,
   job_description AS jobDescription, notes, created_at AS createdAt,
-  updated_at AS updatedAt
+  updated_at AS updatedAt, company_id AS companyId, role_research_id AS roleResearchId
 `
 
 const questionColumns = `
